@@ -120,3 +120,52 @@ test('failed initialization can be retried on the next submission', async () => 
   assert.ok(root.events.some((event) => event.type === 'needle:assistant-error'));
   controller.dispose();
 });
+
+
+test('normalizes model tool calls before adapter dispatch and emits inference metadata', async () => {
+  const root = new FakeRoot();
+  const dispatched = [];
+  class Client {
+    constructor() { this.worker = null; }
+    init() { this.worker = {}; return Promise.resolve({ type: 'ready' }); }
+    complete() { return Promise.resolve({ raw: 'record blue left', calls: [
+      { name: 'set_log_entry', arguments: { column: 'blue', left: true } }
+    ] }); }
+    terminate() {}
+  }
+  const adapter = { async executeCalls(calls) {
+    dispatched.push(...calls);
+    return [{ success: true, tool: calls[0].name, result: { action: 'created' } }];
+  } };
+  const controller = createAssistantController({ root, Client, adapter });
+  root.emit('needle:assistant-submit', { text: 'record blue left' });
+  await controller.getQueue();
+  assert.deepEqual(dispatched[0].arguments, { column: 'blue', left: true, right: false });
+  const result = root.events.find((event) => event.type === 'needle:assistant-tool-result');
+  assert.equal(result.detail.normalization.inferred[0].argument, 'right');
+  controller.dispose();
+});
+
+test('does not dispatch ambiguous yellow/red entries and emits clarification state', async () => {
+  const root = new FakeRoot();
+  const dispatched = [];
+  class Client {
+    constructor() { this.worker = null; }
+    init() { this.worker = {}; return Promise.resolve({ type: 'ready' }); }
+    complete() { return Promise.resolve({ raw: 'record yellow', calls: [
+      { name: 'set_log_entry', arguments: { column: 'yellow' } }
+    ] }); }
+    terminate() {}
+  }
+  const adapter = { async executeCalls(calls) { dispatched.push(...calls); return []; } };
+  const controller = createAssistantController({ root, Client, adapter });
+  root.emit('needle:assistant-submit', { text: 'record yellow' });
+  await controller.getQueue();
+  assert.equal(dispatched.length, 0);
+  const result = root.events.find((event) => event.type === 'needle:assistant-tool-result');
+  assert.equal(result.detail.state, 'needs_clarification');
+  assert.equal(result.detail.result.error.code, 'clarification_required');
+  const summary = root.events.find((event) => event.type === 'needle:assistant-tool-summary');
+  assert.equal(summary.detail.needsClarification, 1);
+  controller.dispose();
+});
