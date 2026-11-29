@@ -57,6 +57,10 @@
     }
 
     if (name === 'set_log_entry') {
+      if (!own(args, 'column')) {
+        return needsClarification(call, originalArguments, inferredValues, 'log_column_missing',
+          'Which log column should be recorded: blue, yellow, or red?');
+      }
       if (args.column === 'blue') {
         const hasLeft = own(args, 'left');
         const hasRight = own(args, 'right');
