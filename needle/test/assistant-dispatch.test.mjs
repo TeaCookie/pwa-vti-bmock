@@ -62,7 +62,7 @@ test('preserves raw output and dispatches structured calls sequentially', async 
   assert.equal(completions(), 1);
   assert.equal(root.details('needle:assistant-response')[0].text, 'original raw output');
   assert.deepEqual(root.details('needle:assistant-tool-result').map((x) => x.state), ['succeeded', 'succeeded']);
-  assert.deepEqual(root.details('needle:assistant-tool-summary')[0], { total: 2, succeeded: 2, failed: 0 });
+  assert.deepEqual(root.details('needle:assistant-tool-summary')[0], { total: 2, succeeded: 2, failed: 0, needsClarification: 0 });
   controller.dispose();
 });
 
@@ -76,7 +76,7 @@ test('continues after a failed call and reports partial success', async () => {
   root.emit('needle:assistant-submit', { text: 'do both' });
   await controller.getQueue();
   assert.deepEqual(root.details('needle:assistant-tool-result').map((x) => x.state), ['failed', 'succeeded']);
-  assert.deepEqual(root.details('needle:assistant-tool-summary')[0], { total: 2, succeeded: 1, failed: 1 });
+  assert.deepEqual(root.details('needle:assistant-tool-summary')[0], { total: 2, succeeded: 1, failed: 1, needsClarification: 0 });
   assert.equal(root.details('needle:assistant-status').at(-1).message, 'Completed with tool errors');
   controller.dispose();
 });
