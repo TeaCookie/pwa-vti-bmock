@@ -39,13 +39,24 @@
    * The app API remains responsible for defaulting an omitted log time to its clock.
    */
   function normalizeToolCall(input) {
-    const call = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    // Preserve malformed call values exactly so the strict adapter can reject them.
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return {
+        status: 'ready',
+        call: input,
+        originalArguments: {},
+        inferred: [],
+        clarification: null
+      };
+    }
+
+    const call = input;
     const name = typeof call.name === 'string' ? call.name : null;
     const originalArguments = cloneArguments(call.arguments);
     const args = cloneArguments(call.arguments);
     const inferredValues = [];
 
-    // Preserve malformed calls and unknown tools for the adapter to reject.
+    // Preserve unknown tools and malformed argument payloads for the adapter to reject.
     if (!TOOL_SET.has(name) || !isRecord(args)) {
       return {
         status: 'ready',
