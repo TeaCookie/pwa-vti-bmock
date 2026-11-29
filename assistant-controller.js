@@ -66,7 +66,7 @@
         emit('needle:assistant-tool-state', { ...activeCall, state: 'running' });
       }
     }
-    async function dispatchCalls(calls) {
+    async function dispatchCalls(calls, requestText) {
       if (!Array.isArray(calls)) {
         const result = { success: false, tool: null,
           error: { code: 'invalid_calls', message: 'Needle returned a malformed tool-call collection.' } };
@@ -90,9 +90,9 @@
         let result, normalization = null;
         try {
           if (argumentNormalizer && typeof argumentNormalizer.normalizeToolCall === 'function') {
-            normalization = argumentNormalizer.normalizeToolCall(call);
+            normalization = argumentNormalizer.normalizeToolCall(call, { appApi: root.IndicatorLights, requestText });
           }
-          if (normalization && normalization.status === 'needs_clarification') {
+          const emitClarification = () => {
             needsClarification++;
             result = { success: false, tool, error: {
               code: 'clarification_required',
@@ -101,9 +101,56 @@
             } };
             emit('needle:assistant-tool-result', { index, total: calls.length, tool,
               state: 'needs_clarification', result, normalization });
+          };
+          if (normalization && normalization.status === 'needs_clarification') {
+            emitClarification();
             continue;
           }
-          const dispatchCall = normalization && normalization.call ? normalization.call : call;
+
+          let dispatchCall = normalization && normalization.call ? normalization.call : call;
+          // Re-check state immediately before dispatch. If it changed after the
+          // normalizer read it, derive the inverse from the freshest app state.
+          if (normalization && normalization.toggleResolution) {
+            const api = root.IndicatorLights;
+            const light = normalization.toggleResolution.light;
+            const status = api && typeof api.getLightStatus === 'function' ? api.getLightStatus() : null;
+            const currentState = light === 'blue-left' ? status && status.blue && status.blue.left
+              : light === 'blue-right' ? status && status.blue && status.blue.right
+              : status && status[light];
+            if (typeof currentState !== 'boolean') {
+              normalization = { ...normalization, status: 'needs_clarification', call: null,
+                clarification: { reason: 'toggle_state_unavailable',
+                  message: 'I cannot verify the current light state immediately before toggling, so no change was made.', tool } };
+            } else {
+              const nextState = !currentState;
+              dispatchCall = { ...dispatchCall, arguments: { ...dispatchCall.arguments, state: nextState } };
+              normalization = { ...normalization,
+                toggleResolution: { light, observedState: currentState },
+                inferred: (normalization.inferred || []).map((item) => item.argument === 'state'
+                  ? { ...item, value: nextState, reason: 'Re-read the current application state immediately before dispatch.' }
+                  : item) };
+            }
+          }
+
+          // A "latest entry" target must still be the exact same record at the
+          // dispatch boundary. The adapter independently re-checks it after confirmation.
+          if (normalization && normalization.targetSnapshot) {
+            const api = root.IndicatorLights;
+            const column = dispatchCall.arguments.column;
+            const entries = api && typeof api.readLogs === 'function' ? api.readLogs(column) : null;
+            const matches = Array.isArray(entries)
+              ? entries.filter((entry) => entry && entry.time === dispatchCall.arguments.time) : [];
+            if (matches.length !== 1 || JSON.stringify(matches[0]) !== JSON.stringify(normalization.targetSnapshot)) {
+              normalization = { ...normalization, status: 'needs_clarification', call: null,
+                clarification: { reason: 'latest_delete_target_stale',
+                  message: 'The latest log entry changed before deletion could begin. Nothing was deleted; please ask again.', tool } };
+            }
+          }
+          if (normalization && normalization.status === 'needs_clarification') {
+            emitClarification();
+            continue;
+          }
+
           const outcomes = await adapter.executeCalls([dispatchCall]);
           result = Array.isArray(outcomes) && outcomes.length === 1 ? outcomes[0] :
             { success: false, tool, error: { code: 'invalid_adapter_result', message: 'The tool adapter returned an invalid result.' } };
@@ -112,6 +159,19 @@
         }
         const success = !!result && result.success === true;
         if (success) succeeded++; else failed++;
+        if (success && normalization && Array.isArray(normalization.filterColumns) &&
+            result.result && result.result.columns && typeof result.result.columns === 'object') {
+          const columns = {};
+          for (const column of normalization.filterColumns) {
+            if (Object.prototype.hasOwnProperty.call(result.result.columns, column)) {
+              columns[column] = result.result.columns[column];
+            }
+          }
+          const entries = Object.values(columns);
+          const returnedCount = entries.reduce((count, list) => count + (Array.isArray(list) ? list.length : 0), 0);
+          result = { ...result, result: { ...result.result, columns,
+            totalCount: returnedCount, returnedCount } };
+        }
         emit('needle:assistant-tool-result', { index, total: calls.length, tool,
           state: success ? 'succeeded' : 'failed', result, normalization });
       }
@@ -133,7 +193,7 @@
         const raw = typeof result.raw === 'string' ? result.raw : '';
         emit('needle:assistant-completion', { raw, result });
         emit('needle:assistant-response', { text: raw, raw, result });
-        const summary = await dispatchCalls(result.calls);
+        const summary = await dispatchCalls(result.calls, text);
         if (disposed) return;
         emit('needle:assistant-status', { message: summary.needsClarification ? 'Needs clarification' :
           summary.failed ? 'Completed with tool errors' : 'Ready', loading: false });

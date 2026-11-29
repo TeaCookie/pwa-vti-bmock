@@ -169,3 +169,90 @@ test('does not dispatch ambiguous yellow/red entries and emits clarification sta
   assert.equal(summary.detail.needsClarification, 1);
   controller.dispose();
 });
+
+
+test('re-reads light state at the dispatch boundary before completing a toggle', async () => {
+  const root = new FakeRoot();
+  const states = [false, true];
+  root.IndicatorLights = {
+    getLightStatus() {
+      const red = states.length > 1 ? states.shift() : states[0];
+      return { blue: { left: false, right: false }, yellow: false, red };
+    }
+  };
+  let dispatched;
+  class Client {
+    constructor() { this.worker = null; }
+    init() { this.worker = {}; return Promise.resolve({ type: 'ready' }); }
+    complete() { return Promise.resolve({ raw: 'toggle red', calls: [
+      { name: 'toggle_light', arguments: { light: 'red', state: true } }
+    ] }); }
+    terminate() {}
+  }
+  const adapter = { async executeCalls(calls) {
+    dispatched = calls[0];
+    return [{ success: true, tool: 'toggle_light', result: { currentState: calls[0].arguments.state } }];
+  } };
+  const controller = createAssistantController({ root, Client, adapter });
+  root.emit('needle:assistant-submit', { text: 'toggle the red light' });
+  await controller.getQueue();
+  assert.equal(dispatched.arguments.state, false);
+  const event = root.events.find((item) => item.type === 'needle:assistant-tool-result');
+  assert.equal(event.detail.normalization.toggleResolution.observedState, true);
+  assert.equal(event.detail.normalization.inferred.find((item) => item.argument === 'state').value, false);
+  controller.dispose();
+});
+
+test('pauses latest-entry deletion when the resolved target changes before dispatch', async () => {
+  const root = new FakeRoot();
+  const original = { id: 'blue-1', time: '09:30', left: true, right: false };
+  const replacement = { id: 'blue-2', time: '09:30', left: false, right: true };
+  let reads = 0;
+  root.IndicatorLights = {
+    readLogs() { reads++; return reads === 1 ? [original] : [replacement]; }
+  };
+  let invoked = false;
+  class Client {
+    constructor() { this.worker = null; }
+    init() { this.worker = {}; return Promise.resolve({ type: 'ready' }); }
+    complete() { return Promise.resolve({ raw: 'delete latest blue', calls: [
+      { name: 'delete_log_entry', arguments: {} }
+    ] }); }
+    terminate() {}
+  }
+  const adapter = { async executeCalls() { invoked = true; return []; } };
+  const controller = createAssistantController({ root, Client, adapter });
+  root.emit('needle:assistant-submit', { text: 'delete the latest blue entry' });
+  await controller.getQueue();
+  assert.equal(invoked, false);
+  const event = root.events.find((item) => item.type === 'needle:assistant-tool-result');
+  assert.equal(event.detail.state, 'needs_clarification');
+  assert.equal(event.detail.normalization.clarification.reason, 'latest_delete_target_stale');
+  controller.dispose();
+});
+
+test('filters multi-column log reads without mutating the adapter result', async () => {
+  const root = new FakeRoot();
+  const adapterResult = {
+    columns: { blue: [{ id: 'b' }], yellow: [{ id: 'y' }], red: [{ id: 'r' }] },
+    totalCount: 3, returnedCount: 3, truncated: false
+  };
+  class Client {
+    constructor() { this.worker = null; }
+    init() { this.worker = {}; return Promise.resolve({ type: 'ready' }); }
+    complete() { return Promise.resolve({ raw: 'show blue and red logs', calls: [
+      { name: 'read_logs', arguments: {} }
+    ] }); }
+    terminate() {}
+  }
+  const adapter = { async executeCalls() {
+    return [{ success: true, tool: 'read_logs', result: adapterResult }];
+  } };
+  const controller = createAssistantController({ root, Client, adapter });
+  root.emit('needle:assistant-submit', { text: 'show blue and red logs' });
+  await controller.getQueue();
+  const event = root.events.find((item) => item.type === 'needle:assistant-tool-result');
+  assert.deepEqual(Object.keys(event.detail.result.result.columns), ['blue', 'red']);
+  assert.deepEqual(Object.keys(adapterResult.columns), ['blue', 'yellow', 'red']);
+  controller.dispose();
+});
