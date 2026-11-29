@@ -31,6 +31,9 @@
     const adapter = options.adapter || (root && root.NeedleToolAdapterInstance);
     const argumentNormalizer = options.argumentNormalizer || (root && root.NeedleArgumentNormalizer) ||
       (typeof module !== 'undefined' && module.exports ? require('./client/argument-normalizer.js') : null);
+    if (!argumentNormalizer || typeof argumentNormalizer.normalizeToolCall !== 'function') {
+      throw new TypeError('A tool argument normalizer is required.');
+    }
     if (!root || !Client) throw new TypeError('A window-like root and NeedleClient constructor are required.');
     const manifestUrl = new URL(options.manifestUrl || MODEL_MANIFEST, root.location.href).href;
     const toolsUrl = new URL(options.toolsUrl || TOOL_SCHEMA, root.location.href).href;
