@@ -11,6 +11,7 @@
   ]);
   const TOOL_SET = new Set(TOOL_NAMES);
   const COLUMNS = Object.freeze(['blue', 'yellow', 'red']);
+  const LIGHTS = Object.freeze(['blue-left', 'blue-right', 'yellow', 'red']);
   const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
   const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
