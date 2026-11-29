@@ -27,7 +27,7 @@ test('fills the missing blue side for left, right, and explicit false states', (
   assert.equal(left.inferred[0].argument, 'right');
 
   const right = normalizeToolCall({ name: 'set_log_entry', arguments: { column: 'blue', right: true } });
-  assert.deepEqual(right.call.arguments, { column: 'blue', right: false, left: false });
+  assert.deepEqual(right.call.arguments, { column: 'blue', right: true, left: false });
 
   const explicitFalse = normalizeToolCall({ name: 'set_log_entry', arguments: { column: 'blue', left: false, right: true } });
   assert.deepEqual(explicitFalse.call.arguments, { column: 'blue', left: false, right: true });
