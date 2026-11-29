@@ -411,11 +411,20 @@
       const row = toolRow(detail.index, detail.total, detail.tool);
       if (!row) return;
       const result = detail.result || {};
-      if (detail.state === 'succeeded' && result.result !== undefined) {
+      if (detail.state === 'needs_clarification') {
+        const clarification = result.error || {};
+        row.textContent += ' — Needs clarification: ' + (clarification.message || 'More information is required.');
+      } else if (detail.state === 'succeeded' && result.result !== undefined) {
         row.textContent += ' — Succeeded: ' + JSON.stringify(result.result);
       } else {
         const failure = result.error || {};
         row.textContent += ' — Failed (' + (failure.code || 'unknown') + '): ' + (failure.message || 'No result returned.');
+      }
+      const inferred = detail.normalization && detail.normalization.inferred;
+      if (Array.isArray(inferred) && inferred.length) {
+        row.textContent += ' — Assumed: ' + inferred.map((item) => item.argument + '=' +
+          (item.source === 'application-clock' ? 'application clock' : JSON.stringify(item.value)) +
+          ' (' + item.reason + ')').join('; ');
       }
       row.dataset.state = detail.state || 'failed';
     });
@@ -424,7 +433,9 @@
       if (!toolResults || !detail.total) return;
       const summary = doc.createElement('p');
       summary.className = 'needle-assistant-tool-summary';
-      summary.textContent = 'Tools: ' + detail.succeeded + ' succeeded, ' + detail.failed + ' failed (' + detail.total + ' total)';
+      summary.textContent = 'Tools: ' + detail.succeeded + ' succeeded, ' + detail.failed + ' failed' +
+        (detail.needsClarification ? ', ' + detail.needsClarification + ' need clarification' : '') +
+        ' (' + detail.total + ' total)';
       toolResults.appendChild(summary);
       toolResults.hidden = false;
     });
