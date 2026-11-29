@@ -132,3 +132,85 @@ test('preserves original model arguments without mutating them', () => {
   assert.deepEqual(result.originalArguments, { column: 'blue', left: true });
   assert.deepEqual(result.call.arguments, { column: 'blue', left: true, right: false });
 });
+
+
+function contextApi({ status = { blue: { left: false, right: false }, yellow: false, red: false },
+  clock = '09:41', logs = { blue: [], yellow: [], red: [] } } = {}) {
+  return {
+    getLightStatus: () => structuredClone(status),
+    getClockTime: () => ({ time: clock }),
+    readLogs: (column) => column ? structuredClone(logs[column]) : structuredClone(logs)
+  };
+}
+
+test('distinguishes an explicit set command from a state-dependent toggle', () => {
+  let reads = 0;
+  const api = {
+    getLightStatus() { reads++; return { blue: { left: false, right: false }, yellow: false, red: true }; }
+  };
+  const toggle = normalizeToolCall(
+    { name: 'toggle_light', arguments: { light: 'red', state: true } },
+    { appApi: api, requestText: 'toggle the red light' }
+  );
+  assert.equal(toggle.call.arguments.state, false);
+  assert.equal(toggle.toggleResolution.observedState, true);
+  assert.equal(toggle.inferred.find((item) => item.argument === 'state').source, 'application-state');
+
+  const setOn = normalizeToolCall(
+    { name: 'toggle_light', arguments: { light: 'red', state: true } },
+    { appApi: api, requestText: 'turn the red light on' }
+  );
+  assert.equal(setOn.call.arguments.state, true);
+  assert.equal(setOn.toggleResolution, undefined);
+  assert.equal(reads, 1);
+});
+
+test('resolves relative log times only against the application clock', () => {
+  const api = contextApi({ clock: '09:41' });
+  const resolved = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'yellow', on: true, time: '10 minutes ago' } },
+    { appApi: api }
+  );
+  assert.equal(resolved.call.arguments.time, '09:31');
+  assert.equal(resolved.inferred.find((item) => item.argument === 'time').source, 'application-clock');
+
+  const invalid = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'yellow', on: true, time: 'tomorrow morning' } },
+    { appApi: api }
+  );
+  assert.equal(invalid.status, 'needs_clarification');
+  assert.equal(invalid.clarification.reason, 'log_time_ambiguous');
+});
+
+test('resolves only a unique current latest log entry', () => {
+  const target = { id: 'blue-2', time: '09:30', left: true, right: false };
+  const api = contextApi({ logs: { blue: [target, { id: 'blue-1', time: '09:10', left: false, right: true }], yellow: [], red: [] } });
+  const resolved = normalizeToolCall(
+    { name: 'delete_log_entry', arguments: {} },
+    { appApi: api, requestText: 'delete the latest blue entry' }
+  );
+  assert.equal(resolved.status, 'ready');
+  assert.deepEqual(resolved.call.arguments, { column: 'blue', time: '09:30' });
+  assert.deepEqual(resolved.targetSnapshot, target);
+
+  const duplicateApi = contextApi({ logs: {
+    blue: [target, { id: 'blue-duplicate', time: '09:30', left: false, right: true }],
+    yellow: [], red: []
+  } });
+  const ambiguous = normalizeToolCall(
+    { name: 'delete_log_entry', arguments: {} },
+    { appApi: duplicateApi, requestText: 'delete the latest blue entry' }
+  );
+  assert.equal(ambiguous.status, 'needs_clarification');
+  assert.equal(ambiguous.clarification.reason, 'latest_delete_unresolved');
+});
+
+test('normalizes multi-column log reads to one all-column read plus a filter', () => {
+  const result = normalizeToolCall(
+    { name: 'read_logs', arguments: {} },
+    { requestText: 'show blue and red logs' }
+  );
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.call.arguments, {});
+  assert.deepEqual(result.filterColumns, ['blue', 'red']);
+});
