@@ -82,7 +82,7 @@ test('leaves omitted log time to the application clock and records that default'
 test('does not invent toggle targets or states', () => {
   const missing = normalizeToolCall({ name: 'toggle_light', arguments: { light: 'red' } });
   assert.equal(missing.status, 'needs_clarification');
-  assert.equal(missing.clarification.reason, 'toggle_arguments_missing');
+  assert.equal(missing.clarification.reason, 'toggle_state_missing');
   const valid = normalizeToolCall({ name: 'toggle_light', arguments: { light: 'red', state: false } });
   assert.deepEqual(valid.call.arguments, { light: 'red', state: false });
 });
