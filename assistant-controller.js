@@ -29,6 +29,8 @@
   function createAssistantController(options = {}) {
     const root = options.root, Client = options.Client;
     const adapter = options.adapter || (root && root.NeedleToolAdapterInstance);
+    const argumentNormalizer = options.argumentNormalizer || (root && root.NeedleArgumentNormalizer) ||
+      (typeof module !== 'undefined' && module.exports ? require('./client/argument-normalizer.js') : null);
     if (!root || !Client) throw new TypeError('A window-like root and NeedleClient constructor are required.');
     const manifestUrl = new URL(options.manifestUrl || MODEL_MANIFEST, root.location.href).href;
     const toolsUrl = new URL(options.toolsUrl || TOOL_SCHEMA, root.location.href).href;
@@ -76,15 +78,30 @@
         emit('needle:assistant-tool-summary', { total: calls.length, succeeded: 0, failed: calls.length });
         return { succeeded: 0, failed: calls.length };
       }
-      let succeeded = 0, failed = 0;
+      let succeeded = 0, failed = 0, needsClarification = 0;
       for (let index = 0; index < calls.length; index++) {
         if (disposed) break;
         const call = calls[index], tool = call && typeof call.name === 'string' ? call.name : null;
         activeCall = { index, total: calls.length, tool };
         emit('needle:assistant-tool-state', { ...activeCall, state: 'running' });
-        let result;
+        let result, normalization = null;
         try {
-          const outcomes = await adapter.executeCalls([call]);
+          if (argumentNormalizer && typeof argumentNormalizer.normalizeToolCall === 'function') {
+            normalization = argumentNormalizer.normalizeToolCall(call);
+          }
+          if (normalization && normalization.status === 'needs_clarification') {
+            needsClarification++;
+            result = { success: false, tool, error: {
+              code: 'clarification_required',
+              message: normalization.clarification.message,
+              details: normalization.clarification
+            } };
+            emit('needle:assistant-tool-result', { index, total: calls.length, tool,
+              state: 'needs_clarification', result, normalization });
+            continue;
+          }
+          const dispatchCall = normalization && normalization.call ? normalization.call : call;
+          const outcomes = await adapter.executeCalls([dispatchCall]);
           result = Array.isArray(outcomes) && outcomes.length === 1 ? outcomes[0] :
             { success: false, tool, error: { code: 'invalid_adapter_result', message: 'The tool adapter returned an invalid result.' } };
         } catch {
@@ -93,10 +110,10 @@
         const success = !!result && result.success === true;
         if (success) succeeded++; else failed++;
         emit('needle:assistant-tool-result', { index, total: calls.length, tool,
-          state: success ? 'succeeded' : 'failed', result });
+          state: success ? 'succeeded' : 'failed', result, normalization });
       }
       activeCall = null;
-      const summary = { total: calls.length, succeeded, failed };
+      const summary = { total: calls.length, succeeded, failed, needsClarification };
       emit('needle:assistant-tool-summary', summary);
       return summary;
     }
@@ -115,7 +132,8 @@
         emit('needle:assistant-response', { text: raw, raw, result });
         const summary = await dispatchCalls(result.calls);
         if (disposed) return;
-        emit('needle:assistant-status', { message: summary.failed ? 'Completed with tool errors' : 'Ready', loading: false });
+        emit('needle:assistant-status', { message: summary.needsClarification ? 'Needs clarification' :
+          summary.failed ? 'Completed with tool errors' : 'Ready', loading: false });
       } catch (error) {
         if (disposed) return;
         if (error && typeof error.raw === 'string') {
