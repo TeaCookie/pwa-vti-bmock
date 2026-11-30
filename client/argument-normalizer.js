@@ -159,7 +159,7 @@
     });
 
     if (name === 'toggle_light') {
-      const bothBlueIntent = /\\bboth\\b.{0,24}\\bblue\\b|\\bblue\\b.{0,24}\\bboth\\b/.test(text);
+      const bothBlueIntent = /\bboth\b.{0,24}\bblue\b|\bblue\b.{0,24}\bboth\b/.test(text);
       if (bothBlueIntent && context.allowExpansion !== false && (!own(args, 'light') || args.light === 'blue' ||
           args.light === 'blue-left' || args.light === 'blue-right')) {
         const sharedArguments = { ...args };
