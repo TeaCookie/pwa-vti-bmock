@@ -71,14 +71,14 @@
         const result = { success: false, tool: null,
           error: { code: 'invalid_calls', message: 'Needle returned a malformed tool-call collection.' } };
         emit('needle:assistant-tool-result', { index: 0, total: 1, tool: null, state: 'failed', result, requestText });
-        emit('needle:assistant-tool-summary', { total: 1, succeeded: 0, failed: 1, requestText });
+        emit('needle:assistant-tool-summary', { total: 1, succeeded: 0, failed: 1 });
         return { succeeded: 0, failed: 1 };
       }
       if (calls.length && (!adapter || typeof adapter.executeCalls !== 'function')) {
         const result = { success: false, tool: null,
           error: { code: 'adapter_unavailable', message: 'The application tool adapter is not available.' } };
         emit('needle:assistant-tool-result', { index: 0, total: calls.length, tool: null, state: 'failed', result, requestText });
-        emit('needle:assistant-tool-summary', { total: calls.length, succeeded: 0, failed: calls.length, requestText });
+        emit('needle:assistant-tool-summary', { total: calls.length, succeeded: 0, failed: calls.length });
         return { succeeded: 0, failed: calls.length };
       }
 
@@ -220,7 +220,7 @@
 
       activeCall = null;
       const summary = {
-        total: pendingCalls.length, succeeded, failed, needsClarification, requestText
+        total: pendingCalls.length, succeeded, failed, needsClarification
       };
       if (skipped > 0 || interrupted) {
         summary.skipped = skipped;
