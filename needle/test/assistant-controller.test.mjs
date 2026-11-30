@@ -256,3 +256,62 @@ test('filters multi-column log reads without mutating the adapter result', async
   assert.deepEqual(Object.keys(adapterResult.columns), ['blue', 'yellow', 'red']);
   controller.dispose();
 });
+
+
+test('executes normalized multi-call requests in order and preserves partial-success outcomes', async () => {
+  const root = new FakeRoot();
+  const order = [];
+  class Client {
+    constructor() { this.worker = null; }
+    init() { this.worker = {}; return Promise.resolve({ type: 'ready' }); }
+    complete() { return Promise.resolve({ raw: 'read then check clock', calls: [
+      { name: 'read_logs', arguments: { column: 'blue' } },
+      { name: 'get_clock_time', arguments: {} }
+    ] }); }
+    terminate() {}
+  }
+  const adapter = { async executeCalls(calls) {
+    const call = calls[0];
+    order.push(call.name);
+    if (call.name === 'read_logs') {
+      return [{ success: false, tool: call.name, error: { code: 'read_failed', message: 'Read failed' } }];
+    }
+    return [{ success: true, tool: call.name, result: { time: '09:30' } }];
+  } };
+  const controller = createAssistantController({ root, Client, adapter });
+  root.emit('needle:assistant-submit', { text: 'read logs then get clock time' });
+  await controller.getQueue();
+  assert.deepEqual(order, ['read_logs', 'get_clock_time']);
+  const outcomes = root.events.filter((event) => event.type === 'needle:assistant-tool-result');
+  assert.deepEqual(outcomes.map((event) => event.detail.state), ['failed', 'succeeded']);
+  const summary = root.events.find((event) => event.type === 'needle:assistant-tool-summary');
+  assert.deepEqual(summary.detail, { total: 2, succeeded: 1, failed: 1, needsClarification: 0 });
+  controller.dispose();
+});
+
+test('confirmation failure interrupts later normalized calls without retrying or dispatching them', async () => {
+  const root = new FakeRoot();
+  const dispatched = [];
+  class Client {
+    constructor() { this.worker = null; }
+    init() { this.worker = {}; return Promise.resolve({ type: 'ready' }); }
+    complete() { return Promise.resolve({ raw: 'delete then read', calls: [
+      { name: 'delete_log_entry', arguments: { column: 'blue', time: '09:00' } },
+      { name: 'get_clock_time', arguments: {} }
+    ] }); }
+    terminate() {}
+  }
+  const adapter = { async executeCalls(calls) {
+    dispatched.push(calls[0].name);
+    return [{ success: false, tool: calls[0].name,
+      error: { code: 'confirmation_cancelled', message: 'Cancelled' } }];
+  } };
+  const controller = createAssistantController({ root, Client, adapter });
+  root.emit('needle:assistant-submit', { text: 'delete the blue entry then read the clock' });
+  await controller.getQueue();
+  assert.deepEqual(dispatched, ['delete_log_entry']);
+  const summary = root.events.find((event) => event.type === 'needle:assistant-tool-summary');
+  assert.equal(summary.detail.interrupted, true);
+  assert.equal(summary.detail.skipped, 1);
+  controller.dispose();
+});
