@@ -19,13 +19,8 @@ test('log modal form closes before its dialog', () => {
 
 
 test('assistant assets use explicit cache-busting versions', () => {
-  assert.match(html, /href="assistant\.css\?v=10"/);
-  assert.match(html, /src="assistant-ui\.js\?v=10"/);
+  assert.match(html, /href="assistant\.css\?v=11"/);
+  assert.match(html, /src="assistant-ui\.js\?v=11"/);
   assert.match(html, /id="needleAssistantToolsToggle"/);
   assert.match(html, /id="needleAssistantToolsList"/);
-});
-
-test('assistant script and stylesheet cache versions are current', () => {
-  assert.match(html, /assistant\\.css\\?v=11/);
-  assert.match(html, /assistant-ui\\.js\\?v=11/);
 });
