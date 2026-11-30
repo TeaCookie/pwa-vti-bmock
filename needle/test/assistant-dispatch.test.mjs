@@ -183,25 +183,24 @@ test('end-to-end red-light request reaches the application API through the adapt
 });
 
 
-test('expands both blue lights and dispatches left then right sequentially', async () => {
+test('dispatches both-blue logging as one set_log_entry call with both halves on', async () => {
   const calls = [{ name: 'toggle_light', arguments: { light: 'blue-left', state: true } }];
-  const order = [];
+  const dispatched = [];
   const { root, controller } = setup({ calls, onExecute: async (call) => {
-    order.push(call.arguments.light);
+    dispatched.push({ name: call.name, arguments: { ...call.arguments } });
   } });
-  root.emit('needle:assistant-submit', { text: 'turn both blue lights on' });
+  root.emit('needle:assistant-submit', { text: 'record both blue lights on' });
   await controller.getQueue();
-  assert.deepEqual(order, ['blue-left', 'blue-right']);
+  assert.deepEqual(dispatched, [{
+    name: 'set_log_entry',
+    arguments: { column: 'blue', left: true, right: true }
+  }]);
   const results = root.details('needle:assistant-tool-result');
-  assert.deepEqual(results.map((item) => item.state), ['succeeded', 'succeeded']);
-  assert.deepEqual(results.map((item) => item.requestText), [
-    'turn both blue lights on', 'turn both blue lights on'
-  ]);
-  assert.deepEqual(results.map((item) => item.expansion.order), [
-    ['blue-left', 'blue-right'], ['blue-left', 'blue-right']
-  ]);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].tool, 'set_log_entry');
+  assert.equal(results[0].state, 'succeeded');
   assert.deepEqual(root.details('needle:assistant-tool-summary')[0], {
-    total: 2, succeeded: 2, failed: 0, needsClarification: 0
+    total: 1, succeeded: 1, failed: 0, needsClarification: 0
   });
   controller.dispose();
 });
