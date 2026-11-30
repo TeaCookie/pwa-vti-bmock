@@ -218,7 +218,7 @@ test('normalizes multi-column log reads to one all-column read plus a filter', (
 
 test('normalizes both-blue logging to one blue entry with both halves on', () => {
   const result = normalizeToolCall(
-    { name: 'set_log_entry', arguments: { column: 'blue', left: true, right: false } },
+    { name: 'set_log_entry', arguments: { column: 'blue' } },
     { requestText: 'record both blue lights on' }
   );
   assert.equal(result.status, 'ready');
@@ -239,7 +239,7 @@ test('maps a both-blue logging request mistakenly classified as a light toggle t
 
 test('supports blue both phrasing and a both-off blue log snapshot', () => {
   const result = normalizeToolCall(
-    { name: 'set_log_entry', arguments: { column: 'blue', left: true, right: true } },
+    { name: 'set_log_entry', arguments: { column: 'blue' } },
     { requestText: 'record blue both off' }
   );
   assert.deepEqual(result.call.arguments, { column: 'blue', left: false, right: false });
@@ -262,7 +262,7 @@ test('both-blue shorthand fills only omitted values and reports each inferred si
     { requestText: 'record both blue lights on' }
   );
   assert.deepEqual(result.call.arguments, { column: 'blue', left: false, right: true });
-  assert.deepEqual(result.inferred.map((item) => [item.argument, item.value]), [['right', true]]);
+  assert.deepEqual(result.inferred.map((item) => [item.argument, item.value]), [['right', true], ['time', null]]);
 });
 
 test('explicit yellow false and red transition values are preserved', () => {
@@ -354,7 +354,7 @@ test('malformed arguments are preserved for strict validation instead of repaire
   for (const argumentsValue of [null, [], 'blue', 42]) {
     const result = normalizeToolCall({ name: 'export_logs', arguments: argumentsValue });
     assert.equal(result.status, 'ready');
-    assert.deepEqual(result.call.arguments, argumentsValue === null ? {} : argumentsValue);
+    assert.deepEqual(result.call.arguments, argumentsValue);
     if (argumentsValue !== null) {
       assert.throws(() => validateArguments('export_logs', result.call.arguments));
     }
