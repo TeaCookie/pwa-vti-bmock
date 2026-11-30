@@ -70,28 +70,49 @@
       if (!Array.isArray(calls)) {
         const result = { success: false, tool: null,
           error: { code: 'invalid_calls', message: 'Needle returned a malformed tool-call collection.' } };
-        emit('needle:assistant-tool-result', { index: 0, total: 1, tool: null, state: 'failed', result });
-        emit('needle:assistant-tool-summary', { total: 1, succeeded: 0, failed: 1 });
+        emit('needle:assistant-tool-result', { index: 0, total: 1, tool: null, state: 'failed', result, requestText });
+        emit('needle:assistant-tool-summary', { total: 1, succeeded: 0, failed: 1, requestText });
         return { succeeded: 0, failed: 1 };
       }
       if (calls.length && (!adapter || typeof adapter.executeCalls !== 'function')) {
         const result = { success: false, tool: null,
           error: { code: 'adapter_unavailable', message: 'The application tool adapter is not available.' } };
-        emit('needle:assistant-tool-result', { index: 0, total: calls.length, tool: null, state: 'failed', result });
-        emit('needle:assistant-tool-summary', { total: calls.length, succeeded: 0, failed: calls.length });
+        emit('needle:assistant-tool-result', { index: 0, total: calls.length, tool: null, state: 'failed', result, requestText });
+        emit('needle:assistant-tool-summary', { total: calls.length, succeeded: 0, failed: calls.length, requestText });
         return { succeeded: 0, failed: calls.length };
       }
-      let succeeded = 0, failed = 0, needsClarification = 0;
-      for (let index = 0; index < calls.length; index++) {
+
+      // Work items are expanded lazily as they are normalized, then executed in
+      // a stable left-to-right sequence. No call is retried after dispatch.
+      const pendingCalls = calls.map((call, originalIndex) => ({ call, originalIndex, expansion: null }));
+      let succeeded = 0, failed = 0, needsClarification = 0, skipped = 0;
+      let index = 0, interrupted = false;
+
+      while (index < pendingCalls.length) {
         if (disposed) break;
-        const call = calls[index], tool = call && typeof call.name === 'string' ? call.name : null;
-        activeCall = { index, total: calls.length, tool };
-        emit('needle:assistant-tool-state', { ...activeCall, state: 'running' });
+        const item = pendingCalls[index];
+        const call = item.call;
+        const tool = call && typeof call.name === 'string' ? call.name : null;
+        activeCall = { index, total: pendingCalls.length, tool };
+        emit('needle:assistant-tool-state', { ...activeCall, state: 'running', requestText });
         let result, normalization = null;
         try {
           if (argumentNormalizer && typeof argumentNormalizer.normalizeToolCall === 'function') {
-            normalization = argumentNormalizer.normalizeToolCall(call, { appApi: root.IndicatorLights, requestText });
+            normalization = argumentNormalizer.normalizeToolCall(call, {
+              appApi: root.IndicatorLights, requestText
+            });
           }
+
+          if (normalization && Array.isArray(normalization.expandedCalls)) {
+            const expanded = normalization.expandedCalls.map((expandedCall) => ({
+              call: expandedCall,
+              originalIndex: item.originalIndex,
+              expansion: normalization.expansion || { reason: 'normalized_expansion' }
+            }));
+            pendingCalls.splice(index, 1, ...expanded);
+            continue;
+          }
+
           const emitClarification = () => {
             needsClarification++;
             result = { success: false, tool, error: {
@@ -99,17 +120,22 @@
               message: normalization.clarification.message,
               details: normalization.clarification
             } };
-            emit('needle:assistant-tool-result', { index, total: calls.length, tool,
-              state: 'needs_clarification', result, normalization });
+            emit('needle:assistant-tool-result', {
+              index, total: pendingCalls.length, tool, state: 'needs_clarification',
+              result, normalization, requestText, originalCall: item.originalIndex,
+              expansion: item.expansion
+            });
           };
+
           if (normalization && normalization.status === 'needs_clarification') {
             emitClarification();
-            continue;
+            interrupted = true;
+            skipped = pendingCalls.length - index - 1;
+            break;
           }
 
           let dispatchCall = normalization && normalization.call ? normalization.call : call;
-          // Re-check state immediately before dispatch. If it changed after the
-          // normalizer read it, derive the inverse from the freshest app state.
+          // Re-read context-dependent values at the last safe point before dispatch.
           if (normalization && normalization.toggleResolution) {
             const api = root.IndicatorLights;
             const light = normalization.toggleResolution.light;
@@ -126,14 +152,12 @@
               dispatchCall = { ...dispatchCall, arguments: { ...dispatchCall.arguments, state: nextState } };
               normalization = { ...normalization,
                 toggleResolution: { light, observedState: currentState },
-                inferred: (normalization.inferred || []).map((item) => item.argument === 'state'
-                  ? { ...item, value: nextState, reason: 'Re-read the current application state immediately before dispatch.' }
-                  : item) };
+                inferred: (normalization.inferred || []).map((entry) => entry.argument === 'state'
+                  ? { ...entry, value: nextState, reason: 'Re-read the current application state immediately before dispatch.' }
+                  : entry) };
             }
           }
 
-          // A "latest entry" target must still be the exact same record at the
-          // dispatch boundary. The adapter independently re-checks it after confirmation.
           if (normalization && normalization.targetSnapshot) {
             const api = root.IndicatorLights;
             const column = dispatchCall.arguments.column;
@@ -148,15 +172,20 @@
           }
           if (normalization && normalization.status === 'needs_clarification') {
             emitClarification();
-            continue;
+            interrupted = true;
+            skipped = pendingCalls.length - index - 1;
+            break;
           }
 
+          // One adapter call at a time preserves ordering and each tool's own
+          // validation/confirmation boundary. Never blindly retry an uncertain side effect.
           const outcomes = await adapter.executeCalls([dispatchCall]);
           result = Array.isArray(outcomes) && outcomes.length === 1 ? outcomes[0] :
             { success: false, tool, error: { code: 'invalid_adapter_result', message: 'The tool adapter returned an invalid result.' } };
         } catch {
           result = { success: false, tool, error: { code: 'execution_failed', message: 'The tool could not be completed.' } };
         }
+
         const success = !!result && result.success === true;
         if (success) succeeded++; else failed++;
         if (success && normalization && Array.isArray(normalization.filterColumns) &&
@@ -167,16 +196,36 @@
               columns[column] = result.result.columns[column];
             }
           }
-          const entries = Object.values(columns);
-          const returnedCount = entries.reduce((count, list) => count + (Array.isArray(list) ? list.length : 0), 0);
+          const returnedCount = Object.values(columns).reduce(
+            (count, list) => count + (Array.isArray(list) ? list.length : 0), 0);
           result = { ...result, result: { ...result.result, columns,
             totalCount: returnedCount, returnedCount } };
         }
-        emit('needle:assistant-tool-result', { index, total: calls.length, tool,
-          state: success ? 'succeeded' : 'failed', result, normalization });
+
+        const confirmationInterrupted = !success && result && result.error &&
+          ['confirmation_required', 'confirmation_cancelled', 'confirmation_expired',
+            'confirmation_mismatch', 'confirmation_unavailable'].includes(result.error.code);
+        emit('needle:assistant-tool-result', {
+          index, total: pendingCalls.length, tool,
+          state: success ? 'succeeded' : 'failed', result, normalization,
+          requestText, originalCall: item.originalIndex, expansion: item.expansion
+        });
+        index++;
+        if (confirmationInterrupted) {
+          interrupted = true;
+          skipped = pendingCalls.length - index;
+          break;
+        }
       }
+
       activeCall = null;
-      const summary = { total: calls.length, succeeded, failed, needsClarification };
+      const summary = {
+        total: pendingCalls.length, succeeded, failed, needsClarification, requestText
+      };
+      if (skipped > 0 || interrupted) {
+        summary.skipped = skipped;
+        summary.interrupted = interrupted;
+      }
       emit('needle:assistant-tool-summary', summary);
       return summary;
     }
