@@ -218,7 +218,7 @@ test('normalizes multi-column log reads to one all-column read plus a filter', (
 
 test('normalizes both-blue logging to one blue entry with both halves on', () => {
   const result = normalizeToolCall(
-    { name: 'set_log_entry', arguments: { column: 'blue', left: true, right: false } },
+    { name: 'set_log_entry', arguments: { column: 'blue' } },
     { requestText: 'record both blue lights on' }
   );
   assert.equal(result.status, 'ready');
@@ -239,8 +239,164 @@ test('maps a both-blue logging request mistakenly classified as a light toggle t
 
 test('supports blue both phrasing and a both-off blue log snapshot', () => {
   const result = normalizeToolCall(
-    { name: 'set_log_entry', arguments: { column: 'blue', left: true, right: true } },
+    { name: 'set_log_entry', arguments: { column: 'blue' } },
     { requestText: 'record blue both off' }
   );
   assert.deepEqual(result.call.arguments, { column: 'blue', left: false, right: false });
+});
+
+
+test('explicit blue booleans take precedence over both-blue shorthand, including false', () => {
+  const result = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'blue', left: false, right: false } },
+    { requestText: 'record both blue lights on' }
+  );
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.call.arguments, { column: 'blue', left: false, right: false });
+  assert.equal(result.inferred.some((item) => item.argument === 'left' || item.argument === 'right'), false);
+});
+
+test('both-blue shorthand fills only omitted values and reports each inferred side', () => {
+  const result = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'blue', left: false } },
+    { requestText: 'record both blue lights on' }
+  );
+  assert.deepEqual(result.call.arguments, { column: 'blue', left: false, right: true });
+  assert.deepEqual(result.inferred.map((item) => [item.argument, item.value]), [['right', true], ['time', null]]);
+});
+
+test('explicit yellow false and red transition values are preserved', () => {
+  const yellow = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'yellow', on: false } },
+    { requestText: 'record yellow on' }
+  );
+  const red = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'red', transition: 'on-to-off' } },
+    { requestText: 'record red on' }
+  );
+  assert.deepEqual(yellow.call.arguments, { column: 'yellow', on: false });
+  assert.deepEqual(red.call.arguments, { column: 'red', transition: 'on-to-off' });
+});
+
+test('blue log aliases and multi-column aliases filter without widening the adapter schema', () => {
+  for (const [requestText, expected] of [
+    ['show blue log entries', ['blue']],
+    ['list the blue and yellow entries', ['blue', 'yellow']],
+    ['display red logs', ['red']]
+  ]) {
+    const result = normalizeToolCall(
+      { name: 'read_logs', arguments: {} },
+      { requestText }
+    );
+    assert.equal(result.status, 'ready');
+    assert.deepEqual(result.filterColumns || (Object.keys(result.call.arguments).length ? [] : null),
+      expected.length > 1 ? expected : null);
+    if (expected.length === 1) {
+      // Single-column shorthand is supplied by the model as the existing schema field.
+      const explicit = normalizeToolCall(
+        { name: 'read_logs', arguments: { column: expected[0] } },
+        { requestText }
+      );
+      assert.deepEqual(explicit.call.arguments, { column: expected[0] });
+    }
+  }
+});
+
+test('relative time across midnight is resolved against the application clock', () => {
+  const result = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'yellow', on: true, time: '15 minutes ago' } },
+    { appApi: contextApi({ clock: '00:05' }) }
+  );
+  assert.equal(result.call.arguments.time, '23:50');
+});
+
+test('relative time without an application clock requires clarification, never system time', () => {
+  const result = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'yellow', on: true, time: '10 minutes ago' } },
+    { appApi: {} }
+  );
+  assert.equal(result.status, 'needs_clarification');
+  assert.equal(result.clarification.reason, 'log_time_ambiguous');
+});
+
+test('explicit deletion target is never replaced by latest-entry context', () => {
+  const result = normalizeToolCall(
+    { name: 'delete_log_entry', arguments: { column: 'yellow', time: '08:00' } },
+    { appApi: contextApi({ logs: { blue: [], yellow: [{ id: 'y1', time: '09:00' }], red: [] } }),
+      requestText: 'delete the latest yellow entry' }
+  );
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.call.arguments, { column: 'yellow', time: '08:00' });
+  assert.equal(result.targetSnapshot, undefined);
+});
+
+test('latest-entry deletion does not guess when the application API is unavailable or empty', () => {
+  for (const appApi of [{}, contextApi()]) {
+    const result = normalizeToolCall(
+      { name: 'delete_log_entry', arguments: {} },
+      { appApi, requestText: 'delete the latest blue entry' }
+    );
+    assert.equal(result.status, 'needs_clarification');
+    assert.equal(result.clarification.reason, 'latest_delete_unresolved');
+  }
+});
+
+test('clear-all phrasing without an explicit single column remains a clarification', () => {
+  const result = normalizeToolCall(
+    { name: 'clear_logs', arguments: {} },
+    { requestText: 'clear all logs' }
+  );
+  assert.equal(result.status, 'needs_clarification');
+  assert.equal(result.clarification.reason, 'clear_column_missing');
+});
+
+test('malformed arguments are preserved for strict validation instead of repaired', () => {
+  for (const argumentsValue of [null, [], 'blue', 42]) {
+    const result = normalizeToolCall({ name: 'export_logs', arguments: argumentsValue });
+    assert.equal(result.status, 'ready');
+    assert.deepEqual(result.call.arguments, argumentsValue);
+    if (argumentsValue !== null) {
+      assert.throws(() => validateArguments('export_logs', result.call.arguments));
+    }
+  }
+});
+
+test('strict validation rejects unknown keys and invalid enum values after normalization', () => {
+  const unknownKey = normalizeToolCall(
+    { name: 'toggle_light', arguments: { light: 'red', state: false, force: true } }
+  );
+  assert.throws(() => validateArguments(unknownKey.call.name, unknownKey.call.arguments), /unsupported/);
+
+  const invalidEnum = normalizeToolCall(
+    { name: 'export_logs', arguments: { format: 'xlsx' } }
+  );
+  assert.throws(() => validateArguments(invalidEnum.call.name, invalidEnum.call.arguments), /one of/);
+});
+
+test('all normalized tool calls still pass through strict validation before adapter side effects', async () => {
+  const { createToolAdapter } = require('../../adapter/index.js');
+  let mutations = 0;
+  const api = {
+    getLightStatus() { return {}; }, getClockTime() { return { time: '09:00' }; },
+    readLogs() { return { blue: [], yellow: [], red: [] }; }, getTerminalHistory() { return []; },
+    setLight() { mutations++; }, setLogEntry() { mutations++; }, deleteLogEntry() { mutations++; },
+    clearLogs() { mutations++; }, exportLogs() { return {}; }
+  };
+  const adapter = createToolAdapter({ appApi: api, confirmAction: async () => true });
+  const normalized = normalizeToolCall(
+    { name: 'toggle_light', arguments: { light: 'red', state: false, extra: 1 } }
+  );
+  const result = await adapter.execute(normalized.call.name, normalized.call.arguments);
+  assert.equal(result.success, false);
+  assert.equal(result.error.code, 'invalid_args');
+  assert.equal(mutations, 0);
+});
+
+test('explicit false is retained for every boolean-valued tool argument', () => {
+  const toggle = normalizeToolCall({ name: 'toggle_light', arguments: { light: 'yellow', state: false } });
+  const blue = normalizeToolCall({ name: 'set_log_entry', arguments: { column: 'blue', left: false, right: true } });
+  const yellow = normalizeToolCall({ name: 'set_log_entry', arguments: { column: 'yellow', on: false } });
+  assert.equal(toggle.call.arguments.state, false);
+  assert.equal(blue.call.arguments.left, false);
+  assert.equal(yellow.call.arguments.on, false);
 });

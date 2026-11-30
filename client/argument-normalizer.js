@@ -220,10 +220,16 @@
           'Which log column should be recorded: blue, yellow, or red?');
       }
       if (args.column === 'blue' && blueLogIntent) {
-        args.left = blueLogState;
-        args.right = blueLogState;
-        inferredValues.push(inferred('left', blueLogState, 'Both halves are recorded together in one blue log entry.'));
-        inferredValues.push(inferred('right', blueLogState, 'Both halves are recorded together in one blue log entry.'));
+        // Request-text shorthand supplies defaults only; explicit model values,
+        // including false, remain authoritative.
+        if (!own(args, 'left')) {
+          args.left = blueLogState;
+          inferredValues.push(inferred('left', blueLogState, 'Both halves are recorded together in one blue log entry.'));
+        }
+        if (!own(args, 'right')) {
+          args.right = blueLogState;
+          inferredValues.push(inferred('right', blueLogState, 'Both halves are recorded together in one blue log entry.'));
+        }
       }
       if (args.column === 'blue') {
         const hasLeft = own(args, 'left'), hasRight = own(args, 'right');
