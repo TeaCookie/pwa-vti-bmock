@@ -216,17 +216,31 @@ test('normalizes multi-column log reads to one all-column read plus a filter', (
 });
 
 
-test('expands a both-blue-lights request into explicit left then right calls', () => {
+test('normalizes both-blue logging to one blue entry with both halves on', () => {
   const result = normalizeToolCall(
-    { name: 'toggle_light', arguments: { light: 'blue-left', state: true } },
-    { requestText: 'turn both blue lights on' }
+    { name: 'set_log_entry', arguments: { column: 'blue', left: true, right: false } },
+    { requestText: 'record both blue lights on' }
   );
   assert.equal(result.status, 'ready');
-  assert.deepEqual(result.expansion, {
-    reason: 'both_blue_lights', order: ['blue-left', 'blue-right']
-  });
-  assert.deepEqual(result.expandedCalls, [
-    { name: 'toggle_light', arguments: { state: true, light: 'blue-left' } },
-    { name: 'toggle_light', arguments: { state: true, light: 'blue-right' } }
-  ]);
+  assert.equal(result.call.name, 'set_log_entry');
+  assert.deepEqual(result.call.arguments, { column: 'blue', left: true, right: true });
+});
+
+test('maps a both-blue logging request mistakenly classified as a light toggle to one log write', () => {
+  const result = normalizeToolCall(
+    { name: 'toggle_light', arguments: { light: 'blue-left', state: true } },
+    { requestText: 'log both blue' }
+  );
+  assert.equal(result.status, 'ready');
+  assert.equal(result.call.name, 'set_log_entry');
+  assert.deepEqual(result.call.arguments, { column: 'blue', left: true, right: true });
+  assert.equal(result.expandedCalls, undefined);
+});
+
+test('supports blue both phrasing and a both-off blue log snapshot', () => {
+  const result = normalizeToolCall(
+    { name: 'set_log_entry', arguments: { column: 'blue', left: true, right: true } },
+    { requestText: 'record blue both off' }
+  );
+  assert.deepEqual(result.call.arguments, { column: 'blue', left: false, right: false });
 });
