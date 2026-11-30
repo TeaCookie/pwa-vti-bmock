@@ -81,3 +81,52 @@ test('tool example parser rejects records that are not training examples', () =>
   assert.throws(() => assistant.parseToolExamples('not json'), SyntaxError);
   assert.throws(() => assistant.parseToolExamples(JSON.stringify({ query: 'test', answers: [] })), /training fields/);
 });
+
+test('formats tool results into concise human-readable summaries', () => {
+  assert.equal(assistant.formatToolResult('get_clock_time', { result: { time: '14:32' } }),
+    'Application clock: 14:32');
+  assert.match(assistant.formatToolResult('get_light_status', {
+    result: { blue: { left: true, right: false }, yellow: false, red: true }
+  }), /Blue: left on, right off/);
+  assert.match(assistant.formatToolResult('read_logs', {
+    result: { column: 'blue', entries: [{ time: '14:30', left: true, right: false }], totalCount: 1 }
+  }), /BLUE · 14:30 · left on, right off/);
+  assert.equal(assistant.formatToolResult('read_logs', {
+    result: { column: 'yellow', entries: [], totalCount: 0, returnedCount: 0, truncated: false }
+  }), 'No log entries found.');
+  assert.match(assistant.formatToolResult('set_log_entry', {
+    result: { action: 'created', entry: { column: 'blue', time: '14:32', left: true, right: true } }
+  }), /Created blue log entry at 14:32/);
+  assert.match(assistant.formatToolResult('export_logs', {
+    result: { format: 'csv', entryCounts: { blue: 2, yellow: 1, red: 0, total: 3 } }
+  }), /CSV · 3 entries/);
+});
+
+test('creates correctly named JSON and CSV downloads and revokes temporary object URLs', () => {
+  for (const format of ['json', 'csv']) {
+    const calls = [];
+    const root = {
+      Blob: class { constructor(parts, options) { this.parts = parts; this.type = options.type; } },
+      URL: {
+        createObjectURL(blob) { calls.push(['create', blob.type, blob.parts[0]]); return 'blob:test'; },
+        revokeObjectURL(url) { calls.push(['revoke', url]); }
+      },
+      setTimeout(callback) { calls.push(['schedule']); callback(); }
+    };
+    const anchor = {
+      click() { calls.push(['click', this.download, this.href]); },
+      remove() { calls.push(['remove']); }
+    };
+    const doc = { body: { appendChild(node) { calls.push(['append']); node.parentNode = this; } },
+      createElement(tag) { assert.equal(tag, 'a'); return anchor; } };
+    const filename = assistant.createExportDownload({ format, data: 'payload' }, root, doc);
+    assert.equal(filename, 'indicator-lights-logs.' + format);
+    assert.deepEqual(calls.map((call) => call[0]), ['create', 'append', 'click', 'remove', 'schedule', 'revoke']);
+    assert.equal(calls.at(-1)[1], 'blob:test');
+  }
+});
+
+test('rejects invalid export payloads without creating a download', () => {
+  assert.equal(assistant.createExportDownload({ format: 'xml', data: 'x' }, {}, {}), null);
+  assert.equal(assistant.createExportDownload({ format: 'json', data: 4 }, {}, {}), null);
+});
