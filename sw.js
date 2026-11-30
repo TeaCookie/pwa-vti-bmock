@@ -3,7 +3,7 @@
  * Provides offline support and caching
  */
 
-const CACHE_NAME = 'indicator-lights-v13';
+const CACHE_NAME = 'indicator-lights-v14';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
