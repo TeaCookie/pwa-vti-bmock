@@ -206,7 +206,8 @@
           ['confirmation_required', 'confirmation_cancelled', 'confirmation_expired',
             'confirmation_mismatch', 'confirmation_unavailable'].includes(result.error.code);
         emit('needle:assistant-tool-result', {
-          index, total: pendingCalls.length, tool,
+          index, total: pendingCalls.length,
+          tool: result && typeof result.tool === 'string' ? result.tool : tool,
           state: success ? 'succeeded' : 'failed', result, normalization,
           requestText, originalCall: item.originalIndex, expansion: item.expansion
         });
