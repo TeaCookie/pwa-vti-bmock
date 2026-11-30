@@ -99,7 +99,7 @@
         try {
           if (argumentNormalizer && typeof argumentNormalizer.normalizeToolCall === 'function') {
             normalization = argumentNormalizer.normalizeToolCall(call, {
-              appApi: root.IndicatorLights, requestText, allowExpansion: calls.length === 1
+              appApi: root.IndicatorLights, requestText, allowExpansion: calls.length === 1 && !item.expansion
             });
           }
 
