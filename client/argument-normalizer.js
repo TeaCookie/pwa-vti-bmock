@@ -159,6 +159,19 @@
     });
 
     if (name === 'toggle_light') {
+      const bothBlueIntent = /\bboth\b.{0,24}\bblue\b|\bblue\b.{0,24}\bboth\b/.test(text);
+      if (bothBlueIntent && context.allowExpansion !== false && (!own(args, 'light') || args.light === 'blue' ||
+          args.light === 'blue-left' || args.light === 'blue-right')) {
+        const sharedArguments = { ...args };
+        delete sharedArguments.light;
+        return result({
+          expandedCalls: [
+            { name: 'toggle_light', arguments: { ...sharedArguments, light: 'blue-left' } },
+            { name: 'toggle_light', arguments: { ...sharedArguments, light: 'blue-right' } }
+          ],
+          expansion: { reason: 'both_blue_lights', order: ['blue-left', 'blue-right'] }
+        });
+      }
       const missing = ['light', 'state'].filter((key) => !own(args, key));
       if (missing.includes('light')) {
         return needsClarification(call, originalArguments, inferredValues, 'toggle_light_missing',

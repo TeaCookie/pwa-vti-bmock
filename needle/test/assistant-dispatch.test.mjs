@@ -181,3 +181,85 @@ test('end-to-end red-light request reaches the application API through the adapt
   assert.equal(root.details('needle:assistant-tool-result')[0].state, 'succeeded');
   controller.dispose();
 });
+
+
+test('expands both blue lights and dispatches left then right sequentially', async () => {
+  const calls = [{ name: 'toggle_light', arguments: { light: 'blue-left', state: true } }];
+  const order = [];
+  const { root, controller } = setup({ calls, onExecute: async (call) => {
+    order.push(call.arguments.light);
+  } });
+  root.emit('needle:assistant-submit', { text: 'turn both blue lights on' });
+  await controller.getQueue();
+  assert.deepEqual(order, ['blue-left', 'blue-right']);
+  const results = root.details('needle:assistant-tool-result');
+  assert.deepEqual(results.map((item) => item.state), ['succeeded', 'succeeded']);
+  assert.deepEqual(results.map((item) => item.requestText), [
+    'turn both blue lights on', 'turn both blue lights on'
+  ]);
+  assert.deepEqual(results.map((item) => item.expansion.order), [
+    ['blue-left', 'blue-right'], ['blue-left', 'blue-right']
+  ]);
+  assert.deepEqual(root.details('needle:assistant-tool-summary')[0], {
+    total: 2, succeeded: 2, failed: 0, needsClarification: 0
+  });
+  controller.dispose();
+});
+
+test('clarification interrupts the remaining calls instead of dispatching partial guesses', async () => {
+  const calls = [
+    { name: 'set_log_entry', arguments: { column: 'yellow' } },
+    { name: 'get_light_status', arguments: {} }
+  ];
+  const { root, controller, order } = setup({ calls });
+  root.emit('needle:assistant-submit', { text: 'record yellow then check lights' });
+  await controller.getQueue();
+  assert.deepEqual(order, ['complete:record yellow then check lights']);
+  assert.equal(root.details('needle:assistant-tool-result').length, 1);
+  assert.equal(root.details('needle:assistant-tool-result')[0].state, 'needs_clarification');
+  assert.deepEqual(root.details('needle:assistant-tool-summary')[0], {
+    total: 2, succeeded: 0, failed: 0, needsClarification: 1, skipped: 1, interrupted: true
+  });
+  controller.dispose();
+});
+
+test('confirmation cancellation interrupts subsequent calls without retrying the destructive call', async () => {
+  const calls = [
+    { name: 'clear_logs', arguments: { column: 'red' } },
+    { name: 'get_light_status', arguments: {} }
+  ];
+  const outcomes = [
+    { success: false, tool: 'clear_logs', error: { code: 'confirmation_cancelled', message: 'cancelled' } }
+  ];
+  const { root, controller, order } = setup({ calls, outcomes });
+  root.emit('needle:assistant-submit', { text: 'clear red logs then check lights' });
+  await controller.getQueue();
+  assert.deepEqual(order, ['complete:clear red logs then check lights', 'tool:clear_logs']);
+  assert.deepEqual(root.details('needle:assistant-tool-result').map((item) => item.state), ['failed']);
+  assert.deepEqual(root.details('needle:assistant-tool-summary')[0], {
+    total: 2, succeeded: 0, failed: 1, needsClarification: 0, skipped: 1, interrupted: true
+  });
+  controller.dispose();
+});
+
+
+test('reports a later failure without erasing an earlier successful side effect', async () => {
+  const calls = [
+    { name: 'toggle_light', arguments: { light: 'red', state: true } },
+    { name: 'set_log_entry', arguments: { column: 'yellow', on: true } }
+  ];
+  const outcomes = [
+    { success: true, tool: 'toggle_light', result: { currentState: true } },
+    { success: false, tool: 'set_log_entry', error: { code: 'execution_failed', message: 'write failed' } }
+  ];
+  const { root, controller } = setup({ calls, outcomes });
+  root.emit('needle:assistant-submit', { text: 'turn red on and record yellow on' });
+  await controller.getQueue();
+  assert.deepEqual(root.details('needle:assistant-tool-result').map((item) => item.state), [
+    'succeeded', 'failed'
+  ]);
+  assert.deepEqual(root.details('needle:assistant-tool-summary')[0], {
+    total: 2, succeeded: 1, failed: 1, needsClarification: 0
+  });
+  controller.dispose();
+});

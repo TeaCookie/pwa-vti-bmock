@@ -214,3 +214,19 @@ test('normalizes multi-column log reads to one all-column read plus a filter', (
   assert.deepEqual(result.call.arguments, {});
   assert.deepEqual(result.filterColumns, ['blue', 'red']);
 });
+
+
+test('expands a both-blue-lights request into explicit left then right calls', () => {
+  const result = normalizeToolCall(
+    { name: 'toggle_light', arguments: { light: 'blue-left', state: true } },
+    { requestText: 'turn both blue lights on' }
+  );
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.expansion, {
+    reason: 'both_blue_lights', order: ['blue-left', 'blue-right']
+  });
+  assert.deepEqual(result.expandedCalls, [
+    { name: 'toggle_light', arguments: { state: true, light: 'blue-left' } },
+    { name: 'toggle_light', arguments: { state: true, light: 'blue-right' } }
+  ]);
+});

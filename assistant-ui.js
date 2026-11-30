@@ -435,6 +435,8 @@
       summary.className = 'needle-assistant-tool-summary';
       summary.textContent = 'Tools: ' + detail.succeeded + ' succeeded, ' + detail.failed + ' failed' +
         (detail.needsClarification ? ', ' + detail.needsClarification + ' need clarification' : '') +
+        (detail.skipped ? ', ' + detail.skipped + ' skipped' : '') +
+        (detail.interrupted ? ', execution paused' : '') +
         ' (' + detail.total + ' total)';
       toolResults.appendChild(summary);
       toolResults.hidden = false;
