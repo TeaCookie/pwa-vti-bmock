@@ -108,6 +108,93 @@
     });
   }
 
+  function formatToolResult(tool, outcome) {
+    const result = outcome && outcome.result !== undefined ? outcome.result : {};
+    const bool = (value) => value ? 'on' : 'off';
+    const columns = result.columns || (result.column && Array.isArray(result.entries)
+      ? { [result.column]: result.entries } : null);
+    switch (tool) {
+      case 'get_light_status': {
+        const blue = result.blue || {};
+        return 'Blue: left ' + bool(blue.left) + ', right ' + bool(blue.right) +
+          ' · Yellow: ' + bool(result.yellow) + ' · Red: ' + bool(result.red);
+      }
+      case 'get_clock_time':
+        return result.time ? 'Application clock: ' + result.time : 'The application clock returned no time.';
+      case 'read_logs': {
+        const lists = columns || {};
+        const names = Object.keys(lists);
+        const entries = names.flatMap((name) => (Array.isArray(lists[name]) ? lists[name] : [])
+          .map((entry) => ({ column: name, entry })));
+        if (!entries.length) return result.truncated ? 'No entries were returned; older entries may be outside the read limit.' : 'No log entries found.';
+        const lines = entries.slice(0, 12).map(({ column, entry }) => {
+          const state = column === 'blue' ? 'left ' + bool(entry.left) + ', right ' + bool(entry.right)
+            : column === 'yellow' ? 'yellow ' + bool(entry.on) : 'red ' + (entry.transition || 'transition');
+          return column.toUpperCase() + ' · ' + (entry.time || 'time unavailable') + ' · ' + state;
+        });
+        const extra = entries.length > lines.length ? ' · ' + (entries.length - lines.length) + ' more shown in raw data' : '';
+        return entries.length + ' log entr' + (entries.length === 1 ? 'y' : 'ies') + ': ' + lines.join('; ') + extra;
+      }
+      case 'get_terminal_history': {
+        const entries = Array.isArray(result.entries) ? result.entries : [];
+        if (!entries.length) return result.truncated ? 'No recent commands returned; older history was omitted.' : 'No terminal commands found.';
+        return entries.slice(-8).map((entry) => (entry.type ? '[' + entry.type + '] ' : '') + entry.text).join(' · ') +
+          (entries.length > 8 ? ' · ' + (entries.length - 8) + ' earlier commands omitted from this preview' : '');
+      }
+      case 'toggle_light':
+        return (result.currentState ? 'Turned on ' : 'Turned off ') +
+          String(result.light || 'indicator').replace('blue-', 'blue ').replace('-', ' ');
+      case 'set_log_entry': {
+        const entry = result.entry || {};
+        const state = entry.left !== undefined ? 'left ' + bool(entry.left) + ', right ' + bool(entry.right)
+          : entry.on !== undefined ? 'yellow ' + bool(entry.on) : 'red ' + (entry.transition || 'transition');
+        return (result.action === 'updated' ? 'Updated' : 'Created') + ' ' +
+          String(entry.column || 'indicator') + ' log entry' +
+          (entry.time ? ' at ' + entry.time : '') + ' (' + state + ').';
+      }
+      case 'delete_log_entry':
+        return result.success === false ? 'No entry was deleted (' + (result.reason || 'not found') + ').'
+          : 'Deleted ' + (result.column || 'log') + ' entry at ' + (result.time || 'the requested time') + '.';
+      case 'clear_logs':
+        return 'Cleared ' + (result.deletedCount || 0) + ' ' + (result.column || '') + ' log entr' +
+          (result.deletedCount === 1 ? 'y.' : 'ies.');
+      case 'export_logs': {
+        const counts = result.entryCounts || {};
+        return 'Export ready: ' + String(result.format || 'json').toUpperCase() + ' · ' +
+          (counts.total || 0) + ' entr' + (counts.total === 1 ? 'y' : 'ies') +
+          ' (blue ' + (counts.blue || 0) + ', yellow ' + (counts.yellow || 0) + ', red ' + (counts.red || 0) + ').';
+      }
+      default:
+        return outcome && outcome.success ? 'Tool completed successfully.' : 'Tool did not complete.';
+    }
+  }
+
+  function createExportDownload(exportResult, root, doc) {
+    if (!exportResult || !['json', 'csv'].includes(exportResult.format) ||
+        typeof exportResult.data !== 'string' || !root || !root.URL ||
+        typeof root.URL.createObjectURL !== 'function' || !root.Blob || !doc || !doc.createElement) {
+      return null;
+    }
+    const format = exportResult.format;
+    const mime = format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8';
+    const filename = 'indicator-lights-logs.' + format;
+    const url = root.URL.createObjectURL(new root.Blob([exportResult.data], { type: mime }));
+    const anchor = doc.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.hidden = true;
+    if (doc.body && typeof doc.body.appendChild === 'function') doc.body.appendChild(anchor);
+    try {
+      anchor.click();
+    } finally {
+      if (typeof anchor.remove === 'function') anchor.remove();
+      else if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
+      const schedule = typeof root.setTimeout === 'function' ? root.setTimeout.bind(root) : setTimeout;
+      schedule(() => root.URL.revokeObjectURL(url), 0);
+    }
+    return filename;
+  }
+
   function createAssistantUI(doc) {
     const launcher = doc.getElementById('needleAssistantLauncher');
     const panel = doc.getElementById('needleAssistantPanel');
@@ -386,45 +473,116 @@
     const toolRows = new Map();
     function toolRow(index, total, tool) {
       if (!toolResults) return null;
-      let row = toolRows.get(index);
-      if (!row) {
-        row = doc.createElement('p');
+      let record = toolRows.get(index);
+      if (!record) {
+        const row = doc.createElement('article');
         row.className = 'needle-assistant-tool-result';
+        const heading = doc.createElement('strong');
+        heading.className = 'needle-assistant-tool-heading';
+        heading.textContent = (index + 1) + '/' + total + ' · ' + (tool || 'Invalid tool call');
+        const body = doc.createElement('div');
+        body.className = 'needle-assistant-tool-body';
+        row.append(heading, body);
         toolResults.appendChild(row);
-        toolRows.set(index, row);
+        record = { row, heading, body };
+        toolRows.set(index, record);
       }
       toolResults.hidden = false;
-      row.textContent = (index + 1) + '/' + total + ' · ' + (tool || 'Invalid tool call');
-      return row;
+      return record;
     }
     root.addEventListener('needle:assistant-tool-state', (event) => {
       const detail = event.detail || {};
-      const row = toolRow(detail.index, detail.total, detail.tool);
-      if (!row) return;
+      const record = toolRow(detail.index, detail.total, detail.tool);
+      if (!record) return;
       const labels = { running: 'Running', awaiting_confirmation: 'Awaiting your confirmation' };
-      row.textContent += ' — ' + (labels[detail.state] || detail.state || 'Working');
-      if (detail.message) row.textContent += ': ' + detail.message;
-      row.dataset.state = detail.state || '';
+      record.body.textContent = (labels[detail.state] || detail.state || 'Working') +
+        (detail.message ? ': ' + detail.message : '');
+      record.row.dataset.state = detail.state || '';
     });
     root.addEventListener('needle:assistant-tool-result', (event) => {
       const detail = event.detail || {};
-      const row = toolRow(detail.index, detail.total, detail.tool);
-      if (!row) return;
+      const record = toolRow(detail.index, detail.total, detail.tool);
+      if (!record) return;
+      const row = record.row, body = record.body;
       const result = detail.result || {};
+      const payload = result.result;
+      body.replaceChildren();
       if (detail.state === 'needs_clarification') {
-        const clarification = result.error || {};
-        row.textContent += ' — Needs clarification: ' + (clarification.message || 'More information is required.');
-      } else if (detail.state === 'succeeded' && result.result !== undefined) {
-        row.textContent += ' — Succeeded: ' + JSON.stringify(result.result);
+        const error = result.error || {};
+        const message = doc.createElement('p');
+        message.className = 'needle-assistant-tool-description';
+        message.textContent = 'Needs clarification: ' + (error.message || 'More information is required.');
+        body.appendChild(message);
+      } else if (detail.state === 'succeeded') {
+        const message = doc.createElement('p');
+        message.className = 'needle-assistant-tool-description';
+        message.textContent = formatToolResult(detail.tool, result);
+        body.appendChild(message);
+
+        if (detail.tool === 'export_logs' && payload && typeof payload.data === 'string') {
+          const download = doc.createElement('button');
+          download.type = 'button';
+          download.className = 'needle-assistant-download';
+          download.textContent = 'Download ' + String(payload.format || 'json').toUpperCase();
+          download.addEventListener('click', () => {
+            try {
+              const filename = createExportDownload(payload, root, doc);
+              if (!filename) throw new Error('Download is not supported in this browser.');
+              download.textContent = 'Downloaded ' + String(payload.format || 'json').toUpperCase();
+              download.disabled = true;
+            } catch (_) {
+              download.textContent = 'Download failed. Try again.';
+            }
+          });
+          body.appendChild(download);
+        }
+
+        if (detail.tool === 'read_logs' || detail.tool === 'get_terminal_history') {
+          const truncated = payload && payload.truncated === true;
+          const total = payload && Number.isFinite(payload.totalCount) ? payload.totalCount : 0;
+          const returned = payload && Number.isFinite(payload.returnedCount) ? payload.returnedCount : 0;
+          const status = doc.createElement('p');
+          status.className = 'needle-assistant-tool-meta';
+          status.textContent = truncated
+            ? 'Showing ' + returned + ' of ' + total + ' records. Older records were omitted by the read limit.'
+            : total === 0 ? 'The result is empty.' : 'Showing all ' + returned + ' records.';
+          body.appendChild(status);
+        }
       } else {
         const failure = result.error || {};
-        row.textContent += ' — Failed (' + (failure.code || 'unknown') + '): ' + (failure.message || 'No result returned.');
+        const message = doc.createElement('p');
+        message.className = 'needle-assistant-tool-description';
+        message.textContent = 'Failed (' + (failure.code || 'unknown') + '): ' +
+          (failure.message || 'No result returned.');
+        body.appendChild(message);
       }
+
       const inferred = detail.normalization && detail.normalization.inferred;
       if (Array.isArray(inferred) && inferred.length) {
-        row.textContent += ' — Assumed: ' + inferred.map((item) => item.argument + '=' +
-          (item.source === 'application-clock' ? 'application clock' : JSON.stringify(item.value)) +
-          ' (' + item.reason + ')').join('; ');
+        const disclosure = doc.createElement('details');
+        disclosure.className = 'needle-assistant-tool-inferred';
+        const summary = doc.createElement('summary');
+        summary.textContent = 'Assumptions (' + inferred.length + ')';
+        const list = doc.createElement('ul');
+        for (const item of inferred) {
+          const line = doc.createElement('li');
+          const value = item.source === 'application-clock' ? 'application clock' : JSON.stringify(item.value);
+          line.textContent = item.argument + ' = ' + value + ' · ' + item.reason;
+          list.appendChild(line);
+        }
+        disclosure.append(summary, list);
+        body.appendChild(disclosure);
+      }
+
+      if (payload !== undefined) {
+        const disclosure = doc.createElement('details');
+        disclosure.className = 'needle-assistant-tool-raw';
+        const summary = doc.createElement('summary');
+        summary.textContent = 'Inspect raw result';
+        const pre = doc.createElement('pre');
+        pre.textContent = JSON.stringify(payload, null, 2);
+        disclosure.append(summary, pre);
+        body.appendChild(disclosure);
       }
       row.dataset.state = detail.state || 'failed';
     });
@@ -433,11 +591,16 @@
       if (!toolResults || !detail.total) return;
       const summary = doc.createElement('p');
       summary.className = 'needle-assistant-tool-summary';
-      summary.textContent = 'Tools: ' + detail.succeeded + ' succeeded, ' + detail.failed + ' failed' +
+      const partial = detail.succeeded > 0 && (detail.failed > 0 || detail.needsClarification > 0 || detail.skipped > 0);
+      summary.dataset.state = partial ? 'partial' : detail.failed ? 'failed' : 'succeeded';
+      summary.textContent = partial ? 'Partial completion: ' : 'Tools: ' +
+        detail.succeeded + ' succeeded, ' + detail.failed + ' failed' +
         (detail.needsClarification ? ', ' + detail.needsClarification + ' need clarification' : '') +
         (detail.skipped ? ', ' + detail.skipped + ' skipped' : '') +
         (detail.interrupted ? ', execution paused' : '') +
         ' (' + detail.total + ' total)';
+      if (partial) summary.textContent += detail.succeeded + ' succeeded, ' + detail.failed +
+        ' failed, ' + (detail.skipped || 0) + ' skipped (' + detail.total + ' total).';
       toolResults.appendChild(summary);
       toolResults.hidden = false;
     });
@@ -447,7 +610,7 @@
     return Object.freeze({ open: openPanel, close: closePanel, reposition: placeLauncher });
   }
 
-  const api = Object.freeze({ clamp, getDockPosition, getPanelPosition, createSpeechInput, parseToolExamples, createAssistantUI });
+  const api = Object.freeze({ clamp, getDockPosition, getPanelPosition, createSpeechInput, parseToolExamples, formatToolResult, createExportDownload, createAssistantUI });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.NeedleAssistantUI = api;
   if (root && root.document) {

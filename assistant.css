@@ -349,3 +349,75 @@
   font-size: 0.75rem;
 }
 #needleAssistantPanel .needle-assistant-tools-error { color: #ffb6b6; }
+
+#needleAssistantPanel .needle-assistant-tool-result {
+  margin: 0 0 10px;
+  padding: 9px 10px;
+  border: 1px solid #2c4059;
+  border-radius: 8px;
+  background: #142237;
+}
+#needleAssistantPanel .needle-assistant-tool-heading {
+  display: block;
+  margin-bottom: 4px;
+  color: #eaf1fb;
+  font-size: 0.76rem;
+}
+#needleAssistantPanel .needle-assistant-tool-description,
+#needleAssistantPanel .needle-assistant-tool-meta {
+  margin: 0 0 5px;
+  color: #c4d5e8;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#needleAssistantPanel .needle-assistant-tool-meta { color: #9fb2c9; }
+#needleAssistantPanel .needle-assistant-tool-inferred,
+#needleAssistantPanel .needle-assistant-tool-raw {
+  margin-top: 6px;
+  color: #b9cce0;
+  font-size: 0.72rem;
+}
+#needleAssistantPanel .needle-assistant-tool-inferred summary,
+#needleAssistantPanel .needle-assistant-tool-raw summary {
+  cursor: pointer;
+  color: #a9c9e8;
+}
+#needleAssistantPanel .needle-assistant-tool-inferred ul {
+  margin: 5px 0 0;
+  padding-left: 18px;
+}
+#needleAssistantPanel .needle-assistant-tool-inferred li {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+#needleAssistantPanel .needle-assistant-tool-raw pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: #0b1420;
+  color: #c4d5e8;
+  font: 0.66rem/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#needleAssistantPanel .needle-assistant-download {
+  min-height: 32px;
+  margin: 3px 0 5px;
+  padding: 0 10px;
+  border: 1px solid #4387b8;
+  border-radius: 7px;
+  color: #eaf6ff;
+  background: #1c527a;
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+#needleAssistantPanel .needle-assistant-download:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+#needleAssistantPanel .needle-assistant-tool-summary[data-state='partial'] { color: #f5d58b; }
+#needleAssistantPanel .needle-assistant-tool-summary[data-state='failed'] { color: #ffb6b6; }

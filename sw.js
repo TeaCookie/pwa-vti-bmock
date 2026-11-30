@@ -3,7 +3,7 @@
  * Provides offline support and caching
  */
 
-const CACHE_NAME = 'indicator-lights-v14';
+const CACHE_NAME = 'indicator-lights-v15';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -18,8 +18,8 @@ const ASSETS_TO_CACHE = [
   '/adapter/index.js',
   '/client/argument-normalizer.js',
   '/adapter/confirmation-ui.js',
-  '/assistant.css?v=10',
-  '/assistant-ui.js?v=10',
+  '/assistant.css?v=11',
+  '/assistant-ui.js?v=11',
   '/assistant-controller.js',
   '/needle/tool-examples.v5.jsonl?v=10',
   '/manifest.json'
