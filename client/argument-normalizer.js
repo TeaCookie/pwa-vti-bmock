@@ -158,20 +158,29 @@
       ...extra
     });
 
+    const bothBlueIntent = /\bboth\b.{0,24}\bblue\b|\bblue\b.{0,24}\bboth\b/.test(text);
+    const blueLogIntent = bothBlueIntent && /\b(?:log|record|save|enter|mark)\b/.test(text);
+    const blueLogState = /\b(?:off|not on)\b/.test(text) ? false : true;
+
+    // "Log/record both blue" is one blue-column snapshot, not two light
+    // toggles or two independently timestamped log entries.
+    if (name === 'toggle_light' && blueLogIntent) {
+      const logArguments = { column: 'blue', left: blueLogState, right: blueLogState };
+      if (own(args, 'time')) logArguments.time = args.time;
+      const normalizedLog = normalizeToolCall(
+        { ...call, name: 'set_log_entry', arguments: logArguments }, context
+      );
+      return {
+        ...normalizedLog,
+        originalArguments,
+        inferred: [
+          ...(normalizedLog.inferred || []),
+          inferred('tool', 'set_log_entry', 'A both-blue logging request is one blue-column entry.')
+        ]
+      };
+    }
+
     if (name === 'toggle_light') {
-      const bothBlueIntent = /\bboth\b.{0,24}\bblue\b|\bblue\b.{0,24}\bboth\b/.test(text);
-      if (bothBlueIntent && context.allowExpansion !== false && (!own(args, 'light') || args.light === 'blue' ||
-          args.light === 'blue-left' || args.light === 'blue-right')) {
-        const sharedArguments = { ...args };
-        delete sharedArguments.light;
-        return result({
-          expandedCalls: [
-            { name: 'toggle_light', arguments: { ...sharedArguments, light: 'blue-left' } },
-            { name: 'toggle_light', arguments: { ...sharedArguments, light: 'blue-right' } }
-          ],
-          expansion: { reason: 'both_blue_lights', order: ['blue-left', 'blue-right'] }
-        });
-      }
       const missing = ['light', 'state'].filter((key) => !own(args, key));
       if (missing.includes('light')) {
         return needsClarification(call, originalArguments, inferredValues, 'toggle_light_missing',
@@ -202,9 +211,19 @@
         inferredValues.push(inferred('state', stateFromText, 'The request explicitly specified on/off.'));
       }
     } else if (name === 'set_log_entry') {
+      if (!own(args, 'column') && blueLogIntent) {
+        args.column = 'blue';
+        inferredValues.push(inferred('column', 'blue', 'The request refers to both halves of the blue log column.'));
+      }
       if (!own(args, 'column')) {
         return needsClarification(call, originalArguments, inferredValues, 'log_column_missing',
           'Which log column should be recorded: blue, yellow, or red?');
+      }
+      if (args.column === 'blue' && blueLogIntent) {
+        args.left = blueLogState;
+        args.right = blueLogState;
+        inferredValues.push(inferred('left', blueLogState, 'Both halves are recorded together in one blue log entry.'));
+        inferredValues.push(inferred('right', blueLogState, 'Both halves are recorded together in one blue log entry.'));
       }
       if (args.column === 'blue') {
         const hasLeft = own(args, 'left'), hasRight = own(args, 'right');

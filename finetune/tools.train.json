@@ -74,7 +74,7 @@
   },
   {
     "name": "set_log_entry",
-    "description": "Record or change an entry in the blue, yellow or red log column: the state of that column at a time. If an entry already exists at that time it is changed.",
+    "description": "Record or change one entry in the blue, yellow or red log column at a time. A blue entry stores both left and right states together in the same entry; do not create separate entries for the two halves. If an entry already exists at that time it is changed.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -93,11 +93,11 @@
         },
         "left": {
           "type": "boolean",
-          "description": "Blue column only: left half on (true) or off (false)."
+          "description": "Blue column only: left half on (true) or off (false), stored together with the right half in one blue log entry."
         },
         "right": {
           "type": "boolean",
-          "description": "Blue column only: right half on (true) or off (false)."
+          "description": "Blue column only: right half on (true) or off (false), stored together with the left half in one blue log entry."
         },
         "on": {
           "type": "boolean",
