@@ -526,7 +526,8 @@
           download.textContent = 'Download ' + String(payload.format || 'json').toUpperCase();
           download.addEventListener('click', () => {
             try {
-              createExportDownload(payload, root, doc);
+              const filename = createExportDownload(payload, root, doc);
+              if (!filename) throw new Error('Download is not supported in this browser.');
               download.textContent = 'Downloaded ' + String(payload.format || 'json').toUpperCase();
               download.disabled = true;
             } catch (_) {
